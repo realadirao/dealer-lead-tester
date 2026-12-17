@@ -105,7 +105,14 @@ FORMS = "() => {" + _COMMON + r"""
       };
     });
     let buttons = all(root, BTN);
-    if (!buttons.some(visible) && dlg) buttons = all(dlg, BTN);
+    // Some sites hide the form's own submit and put the real button in the popup's footer.
+    // Climb until a usable one appears: to the edge of the popup, or a short way on a plain page.
+    const usable = b => visible(b) && !/^(close|cancel|back|x|×)?$/i.test(clean(b.innerText || b.value || b.getAttribute('aria-label')));
+    const edge = root.closest('dialog, [role=dialog], [aria-modal=true]');
+    for (let p = up(root), n = 0; p && p !== document.body && !buttons.some(usable) && n < (edge || dlg ? 10 : 3); p = up(p), n++) {
+      buttons = all(p, BTN);
+      if (p === edge) break;
+    }
     if (root.id) buttons.push(...all(document, `[form="${CSS.escape(root.id)}"]`));
     return {
       id: tag(root), title: clean(h ? h.innerText || h.textContent : '').slice(0, 160), text: clean(scope.innerText).slice(0, 1500),

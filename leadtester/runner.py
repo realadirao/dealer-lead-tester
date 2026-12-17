@@ -405,9 +405,9 @@ class DealerRun:
                     self.put(frame, f, value)
                 elif kind == "phone":
                     self.put_phone(frame, f)
-                elif kind == "zip" and need:
+                elif kind == "zip":
                     if not self.r.zip_code:
-                        self.note("form wants a ZIP code but the dealer's ZIP was not found on the site")
+                        self.note("form has a ZIP box but the dealer's ZIP was not found on the site")
                         continue
                     self.put(frame, f, self.r.zip_code)
                 elif kind == "message" and need and not f["value"]:
@@ -508,13 +508,13 @@ class DealerRun:
                 self.captcha_seen = block
                 self.note(f"{how}: form is guarded by {block}; not attempting it")
                 return
-            if self.dry_run:
-                raise Stop(DRY_RUN, "form filled, not submitted (dry run never counts as a success)")
             fresh = next((x for x in self.ev(frame, js.FORMS, []) if x["id"] == form["id"]), form)
             btn = rules.pick_submit(fresh["buttons"])
             if not btn:
                 self.note(f"{how}: no submit button found")
                 return
+            if self.dry_run:
+                raise Stop(DRY_RUN, f'form filled, would submit with "{btn["text"][:40]}" (dry run never counts as a success)')
             before, url, since = self.lines(), self.page.url, len(self.requests)
             self.last_alert = ""
             self.stage(f'submitting with "{btn["text"][:40]}"')

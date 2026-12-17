@@ -232,8 +232,8 @@ def score_form(form: dict) -> int:
     return max(score, 0)
 
 
-_SUBMIT_GOOD = re.compile(r"\b(submit|send|request|check availability|confirm availability|get|contact|inquire|schedule|book|ask|next|continue|finish|done)\b", re.I)
-_SUBMIT_BAD = re.compile(r"\b(close|cancel|back|previous|reset|clear|upload|search|chat|call|trade|share|facebook|google|sign in|log ?in|credit|prequal)\b|^x$|^×$", re.I)
+_SUBMIT_GOOD = re.compile(r"\b(submit|send|request|check availability|confirm availability|get|contact|inquire|schedule|book|reserve|apply|confirm|ask|next|continue|finish|done|go|unlock|save|see|view)\b", re.I)
+_SUBMIT_BAD = re.compile(r"\b(close|cancel|back|previous|reset|clear|upload|search|chat|call (us|now)|trade|share|facebook|google|sign in|log ?in|credit|prequal)\b|^x$|^×$", re.I)
 
 
 def pick_submit(buttons: list[dict]) -> dict | None:
@@ -245,6 +245,9 @@ def pick_submit(buttons: list[dict]) -> dict | None:
         score = 0 if _SUBMIT_BAD.search(t) else (5 if b["type"] == "submit" else 0) + (4 if _SUBMIT_GOOD.search(t) else 0)
         if score >= best_score and score > 0:  # ties: the later button is usually the submit
             best, best_score = b, score
+    if best is None:  # unfamiliar wording: accept it only when there is a single candidate
+        rest = [b for b in buttons if b["visible"] and b["text"].strip() and not _SUBMIT_BAD.search(b["text"].strip())]
+        best = rest[0] if len(rest) == 1 else None
     return best
 
 

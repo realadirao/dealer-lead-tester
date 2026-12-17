@@ -53,6 +53,12 @@ def pages(kind):
           s.innerHTML=`<h3>Get E-Price</h3><form><input name=fullName placeholder="Your Name"><input name=email placeholder=Email><input name=phone placeholder=Phone maxlength=14><button>Get E-Price</button></form>`;
           const f=s.querySelector('form'),p=s.querySelector('[name=phone]');p.oninput=()=>{const d=p.value.replace(/\\D/g,'').slice(0,10);p.value=d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d};
           f.onsubmit=async e=>{e.preventDefault();await fetch('/lead',{method:'POST',body:new URLSearchParams(new FormData(f))});s.innerHTML='<p>Your request has been sent.</p>'}}})</script>"""
+    elif kind == "button_outside":  # Valley Honda layout: own submit hidden, real button outside the <form>; page asks for location
+        out[vdp] = H1 + f"""<a href='#' onclick="m.style.display='block';return false">Schedule an Appointment</a>
+<div id=m role=dialog style='display:none'><h2>Schedule an Appointment</h2><div class=modal__content><div class=modal__form>
+<form id=f novalidate>{NAMES}<label>Zip Code<input name=zip></label><button type=submit style='display:none'>Submit</button></form></div></div>
+<div class=foot><button type=button onclick='f.requestSubmit()'>Schedule</button></div><button type=button>close</button><div id=msg></div></div>
+<script>{POST};f.onsubmit=async e=>{{e.preventDefault();{OK}}};navigator.geolocation.getCurrentPosition(()=>{{document.title='geo allowed'}},e=>{{document.title='geo denied '+e.code}})</script>"""
     elif kind == "silent":  # accepts the lead, says nothing, and a chat bubble says thanks
         out[vdp] = modal(NAMES, "await post(f);setTimeout(()=>{bubble.textContent='Thanks for visiting! How can we help?'},500)", "<div id=bubble></div>")
     elif kind == "chat_thanks":  # nothing is sent; unrelated 'thank you' appears while the form stays put

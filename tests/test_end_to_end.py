@@ -92,3 +92,14 @@ def test_empty_inventory_fails_clearly(go):
 def test_dry_run_sends_nothing(go):
     r, leads = go("silent", dry_run=True)
     assert r.status == "DRY_RUN" and leads == []
+
+
+def test_submit_button_outside_the_form(go):
+    r, leads = go("button_outside")
+    assert r.status == "CONFIRMED", r
+    assert len(leads) == 1 and leads[0]["zip"] == "60504"  # ZIP box is optional here, still filled
+
+
+def test_dry_run_reports_a_missing_submit_button(go):
+    r, leads = go("button_outside", dry_run=True)
+    assert r.status == "DRY_RUN" and '"Schedule"' in r.reason and leads == []

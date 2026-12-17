@@ -55,7 +55,8 @@ The exact wording, the request and its HTTP status, and before/after screenshots
 - **CAPTCHAs and bot walls are reported, not bypassed.** There are no solving services and no disguised browser.
 - **One lead per site.** Once a lead may have gone out, no second form is sent. The only resend is after the site itself reports a validation error.
 - **Marketing consent is ticked only if the form requires it**, and each tick is noted in the results.
-- **The dealer's ZIP is entered only if the form requires one.** It is read from the dealer's own address.
+- **The dealer's ZIP is entered whenever the form has a ZIP box.** It is read from the dealer's own address.
+- **Location and notification prompts are answered "Block".** The inquiry does not need them.
 
 ## Tests
 
@@ -67,7 +68,20 @@ The tests cover the rules and run the whole tool against small local dealer site
 
 ## Live results
 
-**Not run yet.** This section will list each dealership tested, its status, and the receipt text or reason.
+| Dealership | Status | What the site said |
+|---|---|---|
+| valleyhonda.com | `CONFIRMED` (16 Dec 2026) | "Thank You For Your Inquiry" |
+
+More sites to come.
+
+## Live blocker: filled forms with no submit button
+
+On the first live run at Valley Honda, the tool filled four forms, including "Check Availability", but reported "no submit button found" for each.
+
+- **Cause:** On the real page, the visible button sits outside the form, in the popup's footer. The tool was searching too small an area around the form.
+- **During that run:** it moved on to the next form, "Contact Us", which the site confirmed. That is a general form rather than the vehicle's own.
+- **Fix:** the tool now searches outward to the edge of the popup. Dry runs also check for the submit button, which they previously skipped.
+- **Check:** a local site with the same layout failed with the same message before the fix and passes after it. A live re-run of "Check Availability" is still to come.
 
 ## Problems found while building
 
@@ -78,7 +92,7 @@ The tests cover the rules and run the whole tool against small local dealer site
 
 **Inventory that isn't a list of cars.** Toyota of Naperville's "New Cars" link leads to a different subdomain that shows models, not vehicles.
 - *Change:* subdomains of the dealer count as the same site, and the tool clicks through from models to vehicles.
-- *Check:* covered by a local site with the same structure. The live site has not been run yet.
+- *Check:* covered by a local site with the same structure. That live site has not been run yet.
 
 **Two-step forms.** The first version stopped after step one, because a step showing only a phone box no longer looked like an inquiry form.
 - *Change:* the tool now stays with the form it started.

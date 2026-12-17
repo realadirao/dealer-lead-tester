@@ -20,19 +20,20 @@ from .runner import DealerRun
 
 
 def launch(p, headless: bool):
-    """Installed Chrome if there is one, otherwise Playwright's Chromium. No disguises."""
+    """Installed Chrome if there is one, otherwise Playwright's Chromium. No disguises.
+    Location and notification prompts are answered "Block", so nothing waits for a click."""
     for opts in ({"channel": "chrome"}, {}):
         try:
-            return p.chromium.launch(headless=headless, **opts)
+            return p.chromium.launch(headless=headless, args=["--deny-permission-prompts"], **opts)
         except PWError as e:
             err = e
     raise err
 
 
 def write_summary(out: Path, results: list[Result]) -> None:
-    (out / "results.json").write_text(json.dumps([r.to_dict() for r in results], indent=2))
+    (out / "results.json").write_text(json.dumps([r.to_dict() for r in results], indent=2), encoding="utf-8")
     cols = ["homepage", "status", "reason", "confirmation_text", "lead_request", "vehicle", "vehicle_url", "inventory_url", "form", "zip_code", "seconds"]
-    with open(out / "summary.csv", "w", newline="") as fh:
+    with open(out / "summary.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, cols, extrasaction="ignore")
         w.writeheader()
         w.writerows(r.to_dict() for r in results)
@@ -48,9 +49,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=Path("runs"), help="folder for screenshots and results")
     a = ap.parse_args(argv)
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # Windows consoles cannot print every character
+
     raw = list(a.urls)
     if a.file:
-        raw += [l.strip() for l in a.file.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+        raw += [l.strip() for l in a.file.read_text(encoding="utf-8-sig").splitlines() if l.strip() and not l.lstrip().startswith("#")]
     if not raw:
         ap.error("give at least one homepage URL or --file")
     try:

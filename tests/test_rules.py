@@ -99,3 +99,9 @@ def test_zip():
 def test_same_site():
     assert r.same_site("https://smartpath.dealer.com/x", "https://www.dealer.com")
     assert not r.same_site("https://dealer.com.evil.net", "https://dealer.com")
+
+
+@pytest.mark.parametrize("text", ["Schedule", "Submit", "Check Availability", "Get E-Price", "Send your message", "Request a Call", "Let's do it"])
+def test_submit_wording(text):
+    btns = [{"text": t, "visible": True, "type": "button"} for t in (text, "close")]
+    assert r.pick_submit(btns)["text"] == text
