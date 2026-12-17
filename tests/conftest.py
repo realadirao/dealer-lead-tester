@@ -1,0 +1,118 @@
+"""Miniature dealer sites, one per awkward behaviour seen on (or expected from) real ones."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+V = "2hgfe2f80vh511863"
+FOOT = "<footer>Example Motors, 4173 Main Street, Aurora, IL 60504 <form><input type=email placeholder='Email for newsletter'><button>Subscribe</button></form></footer>"
+NAV = "<nav><a href='/used-vehicles/'>Used Vehicles</a> <a href='/new-car-specials/'>New Specials</a> <a href='{inv}'>New Vehicles</a> <a href='/service/'>Service</a></nav>"
+BANNER = """<div id='cookie-banner' style='position:fixed;bottom:0;left:0;right:0;height:380px;background:#ccc;z-index:99'>We use cookies
+<button onclick="this.parentNode.remove()">Allow all cookies</button><button onclick="this.parentNode.remove();document.title+=' declined'">Deny targeting cookies</button></div>"""
+NAMES = "<label>First Name*<input name=input_1></label><label>Last Name*<input name=input_2></label><label>Email*<input name=input_3 type=email></label><label>Phone*<input name=input_4></label>"
+HONEY = "<div style='position:absolute;left:-9999px'><label>Phone<input name=input_99></label>This field is for validation purposes and should be left unchanged.</div>"
+CARS = f"""<div id=list>Loading</div><script>setTimeout(()=>{{list.innerHTML="<a href='/inventory/used-2022-honda-civic-2hgfe2f80nh511111/'>Used 2022 Honda Civic</a><a href='/inventory/new-2027-honda-civic-{V}/'>New 2027 Honda Civic</a>"}},1200)</script>"""
+H1 = f"<h1>New 2027 Honda Civic Sport</h1><p>VIN: {V.upper()}</p>"
+POST = """function post(f){return fetch('/lead',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.json())}"""
+
+
+def modal(form_inner, on_submit, extra=""):
+    return f"""{H1}<a href='tel:5551212'>Call Us</a><button>Value Your Trade</button>
+<a href='#' onclick="m.style.display='block';return false">Check Availability</a>
+<div id=m class=modal role=dialog style='display:none;position:fixed;top:40px;left:200px;width:600px;background:#fff;z-index:50'><h2>Check Availability</h2>
+<form id=f novalidate>{form_inner}<button type=submit>Check Availability</button></form><div id=msg></div></div>{extra}
+<script>{POST};f.onsubmit=async e=>{{e.preventDefault();{on_submit}}}</script>"""
+
+
+OK = "let r=await post(f);if(r.ok){f.remove();msg.textContent='Thank you! We have received your request.'}else msg.textContent=r.error"
+
+
+def pages(kind):
+    home = NAV.format(inv="/new-vehicles/") + "<h1>Example Motors</h1>" + FOOT
+    out = {"/": home, "/new-vehicles/": CARS + FOOT}
+    vdp = f"/inventory/new-2027-honda-civic-{V}/"
+    if kind == "modal_consent":  # cookie wall, chat bubble, consent box that is required but not marked as such
+        out["/"] = BANNER + home
+        out["/new-vehicles/"] = BANNER + CARS
+        out[vdp] = BANNER + modal(NAMES + HONEY + """<label>Preferred Method of Contact*<select name=pref><option value=''>Select</option><option>Phone</option><option>Email</option></select></label>
+          <label>Zip Code<input name=zip></label><label><input type=checkbox name=consent value=1> I agree to be contacted</label>""", OK)
+    elif kind == "iframe_redirect":  # no VIN in the link, form inside an iframe, separate thank-you page
+        out["/new-vehicles/"] = "<a href='/new/Honda/2027-Honda-Civic-aurora-il-8f1c0c0b0a0e0a6b7c.htm'>2027 Honda Civic</a>"
+        out["/new/Honda/2027-Honda-Civic-aurora-il-8f1c0c0b0a0e0a6b7c.htm"] = H1 + "<iframe src='/leadform' width=500 height=500></iframe>"
+        out["/leadform"] = "<h3>Request More Info</h3><form method=post action=/lead-redirect><input name=contact.firstName placeholder='First Name' required><input name=contact.lastName placeholder='Last Name' required><input name=contact.email type=email placeholder=Email required><input name=contact.postalCode placeholder='ZIP Code' required><button>Send</button></form>"
+        out["/thanks"] = "<h2>Thanks for contacting us!</h2>"
+    elif kind == "overview_steps":  # model overview first, cards are not links, two-step form
+        out["/new-vehicles/"] = "<h1>Available New Models</h1><div role=button onclick=\"location='/list'\">46 Vehicles available</div>"
+        out["/list"] = f"<h1>RAV4</h1><button onclick=\"location='{vdp}'\">View Details</button>"
+        out[vdp] = modal("<div id=s1><label>First Name*<input name=input_1></label><label>Last Name*<input name=input_2></label><label>Email*<input name=input_3></label></div><div id=s2 style='display:none'><label>Phone*<input name=input_4></label></div>",
+                         "if(s2.style.display=='none'){s1.style.display='none';s2.style.display='block';return}" + OK)
+    elif kind == "shadow_mask":  # web component with a phone mask
+        out[vdp] = H1 + """<lead-form></lead-form><script>customElements.define('lead-form',class extends HTMLElement{connectedCallback(){const s=this.attachShadow({mode:'open'});
+          s.innerHTML=`<h3>Get E-Price</h3><form><input name=fullName placeholder="Your Name"><input name=email placeholder=Email><input name=phone placeholder=Phone maxlength=14><button>Get E-Price</button></form>`;
+          const f=s.querySelector('form'),p=s.querySelector('[name=phone]');p.oninput=()=>{const d=p.value.replace(/\\D/g,'').slice(0,10);p.value=d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d};
+          f.onsubmit=async e=>{e.preventDefault();await fetch('/lead',{method:'POST',body:new URLSearchParams(new FormData(f))});s.innerHTML='<p>Your request has been sent.</p>'}}})</script>"""
+    elif kind == "silent":  # accepts the lead, says nothing, and a chat bubble says thanks
+        out[vdp] = modal(NAMES, "await post(f);setTimeout(()=>{bubble.textContent='Thanks for visiting! How can we help?'},500)", "<div id=bubble></div>")
+    elif kind == "chat_thanks":  # nothing is sent; unrelated 'thank you' appears while the form stays put
+        out[vdp] = modal(NAMES, "bubble.textContent='Thank you! An agent will join.'", "<div id=bubble></div>")
+    elif kind == "server_error":
+        out[vdp] = modal(NAMES, "await fetch('/fail',{method:'POST',body:new URLSearchParams(new FormData(f))});msg.textContent='There was a problem with your submission.'")
+    elif kind == "captcha":
+        out[vdp] = modal(NAMES + "<iframe src='/recaptcha/api2/anchor?size=normal' width=304 height=78></iframe>", OK)
+        out["/recaptcha/api2/anchor"] = "I'm not a robot"
+    elif kind == "hidden_menu":  # link exists only in the sitemap
+        out["/"] = "<h1>Example Motors</h1>" + FOOT
+        out["/sitemap.xml"] = "<urlset><url><loc>{base}/used-vehicles/</loc></url><url><loc>{base}/new-vehicles/</loc></url></urlset>"
+        out[vdp] = modal(NAMES, OK)
+    elif kind == "no_vehicles":
+        out["/new-vehicles/"] = "<p>No results.</p>"
+    return out
+
+
+@pytest.fixture
+def dealer():
+    servers = []
+
+    def start(kind):
+        table, leads = pages(kind), []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): ...
+
+            def send(self, code, body, ctype="text/html", **h):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                for k, v in h.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                path = urlparse(self.path).path
+                if kind == "wall":
+                    return self.send(403, "<title>Access Denied</title>Access Denied")
+                body = table.get(path)
+                self.send(200 if body else 404, "<!doctype html>" * (path != "/sitemap.xml") + (body or "Not found").replace("{base}", base))
+
+            def do_POST(self):
+                d = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+                if self.path == "/fail":
+                    return self.send(500, "{}")
+                if kind == "modal_consent" and not d.get("consent"):
+                    return self.send(200, json.dumps({"ok": False, "error": "Consent: This field is required."}), "application/json")
+                leads.append(d)
+                if self.path == "/lead-redirect":
+                    return self.send(302, "", Location="/thanks")
+                self.send(200, json.dumps({"ok": True}), "application/json")
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        base = f"http://127.0.0.1:{srv.server_port}"
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return base + "/", leads
+
+    yield start
+    for s in servers:
+        s.shutdown()
