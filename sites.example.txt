@@ -1,2 +1,0 @@
-# One dealership homepage per line. Lines starting with # are ignored.
-# https://www.example-dealer.com/
