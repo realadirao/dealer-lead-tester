@@ -34,7 +34,7 @@ CLICKABLES = "() => {" + _COMMON + r"""
   return all(document, 'a, button, [role=button], input[type=button], input[type=submit], [onclick]')
     .filter(visible).map(e => ({
       id: tag(e), tag: e.tagName.toLowerCase(), href: e.getAttribute('href') || '',
-      text: clean(e.innerText || e.value || e.getAttribute('aria-label') || e.title).slice(0, 160),
+      text: clean(e.innerText || e.value || e.getAttribute('aria-label') || e.title).slice(0, 400),
       in_form: !!e.closest('form'), in_chrome: !!e.closest('header, footer, nav')
     })).filter(e => e.text);
 }"""
@@ -108,8 +108,12 @@ FORMS = "() => {" + _COMMON + r"""
     // Some sites hide the form's own submit and put the real button in the popup's footer.
     // Climb until a usable one appears: to the edge of the popup, or a short way on a plain page.
     const usable = b => visible(b) && !/^(close|cancel|back|x|×)?$/i.test(clean(b.innerText || b.value || b.getAttribute('aria-label')));
+    // Without a popup, keep climbing only while the block holds no other form with text boxes,
+    // so a button that belongs to a neighbouring form is never taken.
     const edge = root.closest('dialog, [role=dialog], [aria-modal=true]');
-    for (let p = up(root), n = 0; p && p !== document.body && !buttons.some(usable) && n < (edge || dlg ? 10 : 3); p = up(p), n++) {
+    const otherForm = p => all(p, 'form').some(f => f !== root && !root.contains(f) && all(f, 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea').some(visible));
+    for (let p = up(root), n = 0; p && p !== document.body && !buttons.some(usable) && n < 10; p = up(p), n++) {
+      if (!(edge || dlg) && otherForm(p)) break;
       buttons = all(p, BTN);
       if (p === edge) break;
     }

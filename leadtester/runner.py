@@ -223,17 +223,30 @@ class DealerRun:
     def on_vehicle_page(self) -> bool:
         body = self.ev(self.page, "() => document.body ? document.body.innerText : ''", "")
         url = self.page.url
+        if rules.VIN.search(url):
+            return bool(re.search(r"\bvin\b", body, re.I))
         vins = {m.group(0).upper() for m in rules.VIN.finditer(body)}
-        one = rules.VIN.search(url) or 1 <= len(vins) <= 6
-        return bool(one and re.search(r"\bvin\b", body, re.I) and rules.score_inventory_link(url, "", self.home) < 9)
+        # A VIN that sits inside a clickable card belongs to a list, not to this page.
+        in_cards = {m.group(0).upper() for c in self.ev(self.page, js.CLICKABLES, []) for m in rules.VIN.finditer(c["text"])}
+        own = vins - in_cards
+        return bool(1 <= len(vins) <= 6 and own and re.search(r"\bvin\b", body, re.I)
+                    and rules.score_inventory_link(url, "", self.home) < 9)
 
     def drill_down(self) -> bool:
         """Model overview pages and lists whose cards are not links: click through like a shopper."""
         steps = [re.compile(r"\b\d+ (new )?(vehicles?|cars?)?\s*(available|in stock)\b|\b(view|shop|see) (all )?(\d+ )?(inventory|vehicles|in stock)\b|\bview (new )?inventory\b", re.I),
                  re.compile(r"\b(view|see|vehicle|more|full) (vehicle )?details\b|^view vehicle$|^details$", re.I)]
+        # Last resort: a card that shows one VIN but is not a link (clicks handled by script).
+        steps.append("vin-card")
         for rx in steps:
-            items = [c for c in self.ev(self.page, js.CLICKABLES, []) if rx.search(c["text"]) and not rules.USED.search(c["text"])
-                     and not re.match(r"(tel|sms|mailto):", c["href"])]
+            found = self.ev(self.page, js.CLICKABLES, [])
+            if rx == "vin-card":
+                items = [c for c in found if len(rules.VIN.findall(c["text"])) == 1 and not rules.USED.search(c["text"][:60])
+                         and len(c["text"]) > 30 and not c["in_chrome"]]
+                items.sort(key=lambda c: bool(re.search(r"sale pending|sold", c["text"], re.I)))  # available cars first
+            else:
+                items = [c for c in found if rx.search(c["text"]) and not rules.USED.search(c["text"])
+                         and not re.match(r"(tel|sms|mailto):", c["href"])]
             if not items:
                 continue
             before = self.page.url
@@ -244,7 +257,8 @@ class DealerRun:
                 self.page.goto(before, wait_until="domcontentloaded")
                 continue
             self.check_wall()
-            self.note(f'clicked "{items[0]["text"][:50]}" to get from the overview to vehicles')
+            label = "a vehicle card" if rx == "vin-card" else f'"{items[0]["text"][:50]}"'
+            self.note(f"clicked {label} to get from the overview to vehicles")
             if self.page.url != before and self.on_vehicle_page():
                 return True
             if self.vehicles_here(wait=8):
@@ -378,19 +392,23 @@ class DealerRun:
         pick = next((o for o in opts if "mail" in o["text"].lower()), opts[0]) if kind == "contact_method" else opts[0]
         frame.locator(f'[data-lt="{f["id"]}"]').first.select_option(pick["value"], timeout=4000, force=True)
 
-    def tick(self, frame: Frame, f: dict) -> None:
+    def tick(self, frame: Frame, f: dict, why: str = "required") -> None:
         loc = frame.locator(f'[data-lt="{f["id"]}"]').first
         try:
             loc.check(timeout=2500)
         except PWError:  # the real box is hidden behind a styled label
             loc.evaluate("e => { if (!e.checked) e.click(); }")
         if f["type"] == "checkbox":
-            self.note(f'ticked a box the form requires: "{f["label"][:110]}"')
+            what = "a privacy/terms/consent box" if why == "consent" else "a box the form requires"
+            self.note(f'ticked {what}: "{f["label"][:110]}"')
 
     def fill(self, frame: Frame, form: dict, errors: bool = False) -> list[str]:
         """Fill what the form needs. Optional extras, marketing opt-ins included, are left alone.
         After a validation error, boxes the form did not mark as required are filled too."""
         filled, radios = [], set()
+        boxes = [f for f in form["fields"] if f["visible"] and f["type"] == "checkbox"]
+        consent = {boxes[i]["id"] for i in rules.consent_choice([b["label"] for b in boxes])}
+        no_mode = any(rules.is_consent_no(b["label"]) for b in boxes)  # form offers "No, I do not want ..."
         for f in form["fields"]:
             if not f["visible"]:
                 continue
@@ -421,7 +439,9 @@ class DealerRun:
                 elif kind == "date" and need and not f["value"]:
                     d = date.today() + timedelta(days=3 if date.today().weekday() != 3 else 4)  # avoid Sunday
                     self.put(frame, f, d.isoformat() if f["type"] == "date" else d.strftime("%m/%d/%Y"))
-                elif f["type"] == "checkbox" and need and not f["checked"]:
+                elif f["type"] == "checkbox" and f["id"] in consent and not f["checked"]:
+                    self.tick(frame, f, why="consent")
+                elif f["type"] == "checkbox" and (f["required"] or f["invalid"]) and not f["checked"] and not no_mode:
                     self.tick(frame, f)
                 elif f["type"] == "radio" and need:
                     group = [x for x in form["fields"] if x["type"] == "radio" and x["name"] == f["name"] and x["visible"]]
@@ -540,10 +560,19 @@ class DealerRun:
             if got["kind"] == "step":
                 frame, form = got["next"]
                 continue
+            if got["kind"] == "nothing" and not sent and not retried:
+                live = None if frame.is_detached() else next((x for x in self.ev(frame, js.FORMS, []) if x["id"] == fresh["id"]), None)
+                if live:
+                    self.note("no response and no request carrying the lead after submit; filling every field and trying once more")
+                    retried, form = True, live
+                    continue
             if sent and not ok:
                 raise Stop(REJECTED, f"server did not accept the inquiry ({sent})")
             # Whether or not we saw the request, do not risk a second copy of the lead.
             self.submitted = True
+            if not sent:
+                hosts = sorted({urlparse(r.url).hostname or "" for r in self.requests[since:]})
+                self.note("requests sent after the click: " + (", ".join(hosts[:8]) or "none"))
             raise Stop(UNCONFIRMED, "submitted, but the site showed no receipt" + ("" if sent else " and no request carrying the lead was seen"))
         raise Stop(FAILED, "form had more steps than expected")
 
@@ -552,6 +581,10 @@ class DealerRun:
     def _run(self) -> None:
         self.stage("opening homepage")
         self.goto(self.home)
+        if not rules.same_site(self.page.url, self.home):
+            self.shot("homepage")
+            raise Stop(FAILED, f"homepage redirected to another site ({urlparse(self.page.url).hostname}); "
+                               "the address may be wrong or the domain parked")
         self.home = self.page.url  # follow redirects such as dealer.com -> www.dealer.com
         self.remember_zip()
         self.shot("homepage")

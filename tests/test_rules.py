@@ -105,3 +105,12 @@ def test_same_site():
 def test_submit_wording(text):
     btns = [{"text": t, "visible": True, "type": "button"} for t in (text, "close")]
     assert r.pick_submit(btns)["text"] == text
+
+
+def test_consent_choice():
+    sms = ["Yes, I agree to receive marketing and promotional SMS messages",
+           "Yes, I agree to receive informational SMS messages. Please review our Privacy Policy and Terms of Service.",
+           "No, I do not want to receive SMS notifications from Chicago Northside Toyota."]
+    assert r.consent_choice(sms) == [2]
+    assert r.consent_choice(["I have read and agree to the Privacy Policy", "Subscribe to our newsletter", "Email"]) == [0]
+    assert r.consent_choice(["Email", "Phone"]) == []

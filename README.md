@@ -53,10 +53,14 @@ The exact wording, the request and its HTTP status, and before/after screenshots
 ### Deliberate limits
 
 - **CAPTCHAs and bot walls are reported, not bypassed.** There are no solving services and no disguised browser.
-- **One lead per site.** Once a lead may have gone out, no second form is sent. The only resend is after the site itself reports a validation error.
-- **Marketing consent is ticked only if the form requires it**, and each tick is noted in the results.
+- **One lead per site.** Once a request carrying the lead has gone out, no second form is sent. A form is filled again and resent only if the site reports a validation error, or if clicking submit sent no request carrying the lead at all.
+- **Privacy, terms and consent boxes are ticked**, required or not, and each tick is noted in the results. Where a form offers an explicit "No, I do not want SMS" answer, that answer is chosen instead of a marketing "Yes". Newsletter boxes are left alone.
 - **The dealer's ZIP is entered whenever the form has a ZIP box.** It is read from the dealer's own address.
 - **Location and notification prompts are answered "Block".** The inquiry does not need them.
+
+### What could be added
+
+Proxies, a disguised browser or a paid CAPTCHA-solving service would get the tool past more bot protection. They were left out on purpose for this assessment: they work by getting around protections dealers chose to put in place. A blocked site is reported as `BLOCKED`, not counted as a success.
 
 ## Tests
 
@@ -64,24 +68,56 @@ The exact wording, the request and its HTTP status, and before/after screenshots
 python -m pytest
 ```
 
-The tests cover the rules and run the whole tool against small local dealer sites: a popup form behind a cookie banner, an iframe form, a two-step form, a masked phone box, a CAPTCHA, a server error, and a form that gives no receipt. These are local simulations, not live results.
+The tests cover the rules and run the whole tool against small local dealer sites: a popup form behind a cookie banner, an iframe form, a two-step form, a masked phone box, a CAPTCHA, a server error, a form that gives no receipt, a lead widget whose button sits outside the form, an SMS Yes/No consent group, vehicle cards that are not links, and a parked domain. These are local simulations, not live results.
 
 ## Live results
 
-| Dealership | Status | What the site said |
-|---|---|---|
-| valleyhonda.com | `CONFIRMED` (16 Dec 2026) | "Thank You For Your Inquiry" |
+All runs were on a home connection with a visible Chrome window, using the test details from the brief.
 
-More sites to come.
+**Run 1, 16 Dec 2026:** valleyhonda.com was `CONFIRMED` ("Thank You For Your Inquiry"), but only through the general "Contact Us" form. See blocker 1.
 
-## Live blocker: filled forms with no submit button
+**Run 2, 17 Dec 2026, 11 sites:**
 
-On the first live run at Valley Honda, the tool filled four forms, including "Check Availability", but reported "no submit button found" for each.
+| Dealership | Website builder | Status | What happened |
+|---|---|---|---|
+| valleyhonda.com | Dealer Inspire | `CONFIRMED` | "Thank You For Your Interest" from the vehicle's own "Check Availability" form, after the blocker 1 fix |
+| schaumburghondaautos.com | DealerOn | `CONFIRMED` | "Thank you for your entry!" from "Confirm Availability" |
+| fairoaksford.com | Dealer Inspire | `CONFIRMED` | "Thank You For Your Interest" from "Check Availability" |
+| diepholzauto.com | Dealer.com + Fullpath widget | `FAILED` | Form filled, submit button not found. Blocker 2, fixed since |
+| chicagotoyota.com | Dealer.com | `UNCONFIRMED` | Vehicle page has no inquiry button, so the tool used the site's Contact Us form. An SMS Yes/No choice was left empty and nothing was sent. Blocker 3, fixed since |
+| mbofnaperville.com | Dealer.com (AutoNation) | `UNCONFIRMED` | "Unlock Price" form submitted, no request carrying the lead seen and no receipt. Blocker 4, cause not yet confirmed |
+| toyotaofnaperville.com | Dealer Alchemist + Toyota SmartPath | `FAILED` | Vehicle cards on SmartPath are not links. Blocker 5, fixed since |
+| arlingtonheightsford.com | – | `FAILED` | Wrong address: the domain is parked and for sale. The tool now reports this plainly |
+| advantagechevrolet.com | – | `BLOCKED` | HTTP 403. The address was a guess and may not be the dealer's |
+| laurelbmwofwestmont.com | – | `FAILED` | Connection timed out; the address was a guess |
+| vwdowntownchicago.com | – | `FAILED` | Connection timed out; the address was a guess |
 
-- **Cause:** On the real page, the visible button sits outside the form, in the popup's footer. The tool was searching too small an area around the form.
-- **During that run:** it moved on to the next form, "Contact Us", which the site confirmed. That is a general form rather than the vehicle's own.
-- **Fix:** the tool now searches outward to the edge of the popup. Dry runs also check for the submit button, which they previously skipped.
-- **Check:** a local site with the same layout failed with the same message before the fix and passes after it. A live re-run of "Check Availability" is still to come.
+On the seven dealer sites with correct addresses, 3 were confirmed. The fixes for blockers 2, 3 and 5 pass local tests that reproduce each failure, but have not been re-run live yet.
+
+## Blockers and what I did about them
+
+**1. Filled forms with no submit button (Valley Honda, run 1).** The tool filled four forms but reported "no submit button found" for each.
+- *Cause:* the visible button sits in the popup's footer, outside the form, and the tool searched too small an area around the form.
+- *Next step:* search outward to the edge of the popup. Dry runs now check for the button too.
+- *Check:* a local copy of the layout failed before the fix and passed after it. In run 2, the vehicle's own "Check Availability" form was confirmed live.
+
+**2. Submit button in a lead widget's footer (Diepholz).** I opened the page in a separate browser without submitting. "Check Availability" opens a chat-style panel in an iframe, and its button sits in the panel footer, outside the form and outside any popup.
+- *Next step:* keep searching upward for the button, but stop at any block that holds another form, so a neighbouring form's button is never used.
+- *Check:* a local copy of the widget is now confirmed, with the lead stored once.
+
+**3. SMS consent choice (Chicago Northside Toyota).** The vehicle page has only "Text Us" and payment links. The contact form has three SMS boxes (Yes marketing, Yes informational, No) that are not marked required, and the form sends nothing until one is ticked.
+- *Next step:* tick privacy/terms/consent boxes, choosing an explicit "No" where one is offered. If a click sends nothing at all, fill every field and try once more.
+- *Check:* a local form that ignores submits with no box ticked now confirms, storing only the "No" box.
+
+**4. Submit with no request seen (Mercedes-Benz of Naperville).** The Unlock Price form has invisible reCAPTCHA. After the click, no request carrying the lead appeared and no receipt showed, so the run is reported as `UNCONFIRMED`.
+- *Next step:* the run now retries once when nothing went out, and lists the sites contacted after the click, so the next live run shows whether the form or reCAPTCHA stopped it.
+- *Not yet known:* whether the next live run gets through.
+
+**5. Vehicle cards that are not links (Toyota SmartPath).** The tool reached the model list but saw no vehicle links. I opened it myself: each card is clickable, shows the VIN, and leads to a page whose address carries the VIN. A list showing one card was also being mistaken for a vehicle page.
+- *Next step:* click a card that shows exactly one VIN, preferring cars not marked "Sale Pending". A VIN inside a clickable card no longer counts as the page's own.
+- *Check:* local copies of both cases pass.
+
+**6. Wrong addresses.** Four of the eleven addresses were guesses, and the tool reported them as failures. It now also says when a homepage redirects to another site, such as a parked domain.
 
 ## Problems found while building
 

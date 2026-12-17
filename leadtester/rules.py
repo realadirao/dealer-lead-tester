@@ -202,6 +202,24 @@ def classify_field(f: dict) -> str:
     return "select" if kind == "select" else "other"
 
 
+_CONSENT_NO = re.compile(r"^\s*no\b.{0,25}\b(do not|don'?t|not)\b.{0,15}\b(want|wish|agree|consent)|^\s*no,? (thanks|thank you)\b", re.I)
+_CONSENT_YES = re.compile(r"\b(agree|consent|accept|acknowledge|authori[sz]e|i understand|opt.?in)\b|privacy|terms", re.I)
+_CONSENT_SKIP = re.compile(r"\b(newsletter|subscribe|e-?mail me (offers|specials)|save (my|this) (info|details)|remember me|trade.?in|financ)", re.I)
+
+
+def is_consent_no(label: str) -> bool:
+    return bool(_CONSENT_NO.search(label))
+
+
+def consent_choice(labels: list[str]) -> list[int]:
+    """Indexes of checkboxes to tick for privacy/terms/consent.
+    If the form offers an explicit 'No, I do not want ...' answer, that one is chosen instead of any 'Yes'."""
+    no = [i for i, l in enumerate(labels) if _CONSENT_NO.search(l)]
+    if no:
+        return no
+    return [i for i, l in enumerate(labels) if _CONSENT_YES.search(l) and not _CONSENT_SKIP.search(l)]
+
+
 _FORM_BAD = re.compile(r"\b(credit application|get (pre-?)?(approved|qualified)|social security|newsletter|subscribe|"
                        r"sign in|log ?in|create (an )?account|value your trade|trade-?in value|schedule service|"
                        r"service appointment|order parts|email (this )?to a friend|unsubscribe|payment calculator)\b", re.I)

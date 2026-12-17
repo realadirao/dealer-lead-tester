@@ -1,3 +1,12 @@
-# Homepages for the live test. Add the dealerships you want to try.
-https://www.valleyhonda.com/
+# One dealership homepage per line. Lines starting with # are ignored.
+# Addresses below were confirmed from search results or by opening the site.
 https://www.toyotaofnaperville.com/
+https://www.schaumburghondaautos.com/
+https://www.chicagotoyota.com/
+https://www.diepholzauto.com/
+https://www.mbofnaperville.com/
+https://www.fairoaksford.com/
+https://www.diepholzautocharleston.com/
+https://www.beachford.com/
+https://www.fairwayfordplacentia.com/
+https://www.futurefordofsacramento.com/

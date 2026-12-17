@@ -59,6 +59,28 @@ def pages(kind):
 <form id=f novalidate>{NAMES}<label>Zip Code<input name=zip></label><button type=submit style='display:none'>Submit</button></form></div></div>
 <div class=foot><button type=button onclick='f.requestSubmit()'>Schedule</button></div><button type=button>close</button><div id=msg></div></div>
 <script>{POST};f.onsubmit=async e=>{{e.preventDefault();{OK}}};navigator.geolocation.getCurrentPosition(()=>{{document.title='geo allowed'}},e=>{{document.title='geo denied '+e.code}})</script>"""
+    elif kind == "panel_footer":  # chat-style lead widget in an iframe: submit sits in the panel footer, outside the form
+        out[vdp] = H1 + "<a href='#' onclick=\"w.style.display='block';return false\">Check Availability</a><iframe id=w src='/widget' style='display:none' width=420 height=640></iframe>"
+        out["/widget"] = """<div class=panel><header>Check Availability</header><main><form id=f onsubmit='return false'>
+<label>First name*<input name=first></label><label>Last name*<input name=last></label><label>Phone<input name=phone></label>
+<label><input type=checkbox name=sms value=1> I agree to receive promotional text messages. View our Privacy Policy and Terms &amp; Conditions.</label>
+<label>Email<input name=email></label></form></main>
+<footer><button type=button onclick="send()">Check Availability</button></footer><div id=msg></div></div>
+<script>async function send(){const r=await fetch('/lead',{method:'POST',body:new URLSearchParams(new FormData(f))});f.remove();msg.textContent='Thank you! Your request has been sent.'}</script>"""
+    elif kind == "sms_choice":  # one of three SMS boxes must be ticked; nothing happens otherwise (no error shown)
+        out[vdp] = H1 + "<a href='/contact.htm'>Contact Us</a>"
+        out["/contact.htm"] = f"""<h3>How can we help?</h3><form id=f>{NAMES}
+<label><input type=checkbox name=sms_mkt value=1> Yes, I agree to receive marketing and promotional SMS messages.</label>
+<label><input type=checkbox name=sms_info value=1> Yes, I agree to receive informational SMS messages. Please review our Privacy Policy and Terms of Service.</label>
+<label><input type=checkbox name=sms_no value=1> No, I do not want to receive SMS notifications.</label>
+<button type=submit>Send Message</button></form><div id=msg></div>
+<script>{POST};f.onsubmit=async e=>{{e.preventDefault();if(!f.querySelector('[type=checkbox]:checked'))return;{OK}}}</script>"""
+    elif kind == "vin_cards":  # list whose cards are not links; detail page has the VIN in the query string
+        out["/new-vehicles/"] = "<h1>Available New Models</h1><a role=link onclick=\"location='/search'\">23 Vehicles available</a>"
+        out["/search"] = "<h4>23 Vehicles</h4><a class=card onclick=\"location='/details?vin=7MUCAABG6VV223602&type=new'\">Total SRP $31,569 2027 Corolla Cross LE VIN 7MUCAABG6VV223602</a>"
+        out["/details"] = modal(NAMES, OK).replace(H1, "<h1>2027 Corolla Cross LE</h1><p>VIN 7MUCAABG6VV223602</p>")
+    elif kind == "parked":
+        out["/"] = "<script>if(location.hostname=='127.0.0.1')location.href=location.href.replace('127.0.0.1','localhost')</script>"
     elif kind == "silent":  # accepts the lead, says nothing, and a chat bubble says thanks
         out[vdp] = modal(NAMES, "await post(f);setTimeout(()=>{bubble.textContent='Thanks for visiting! How can we help?'},500)", "<div id=bubble></div>")
     elif kind == "chat_thanks":  # nothing is sent; unrelated 'thank you' appears while the form stays put

@@ -103,3 +103,26 @@ def test_submit_button_outside_the_form(go):
 def test_dry_run_reports_a_missing_submit_button(go):
     r, leads = go("button_outside", dry_run=True)
     assert r.status == "DRY_RUN" and '"Schedule"' in r.reason and leads == []
+
+
+def test_widget_footer_button_and_consent_box(go):
+    r, leads = go("panel_footer")
+    assert r.status == "CONFIRMED", r
+    assert len(leads) == 1 and leads[0]["sms"] == "1" and leads[0]["first"] == "Test"
+
+
+def test_sms_choice_picks_no(go):
+    r, leads = go("sms_choice")
+    assert r.status == "CONFIRMED", r
+    assert len(leads) == 1 and leads[0].get("sms_no") == "1" and "sms_mkt" not in leads[0] and "sms_info" not in leads[0]
+
+
+def test_vehicle_cards_without_links(go):
+    r, leads = go("vin_cards")
+    assert r.status == "CONFIRMED" and "vin=" in r.vehicle_url, r
+    assert len(leads) == 1
+
+
+def test_parked_domain(go):
+    r, leads = go("parked")
+    assert r.status == "FAILED" and "redirected to another site" in r.reason, r
