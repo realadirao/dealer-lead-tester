@@ -35,7 +35,11 @@ CLICKABLES = "() => {" + _COMMON + r"""
     .filter(visible).map(e => ({
       id: tag(e), tag: e.tagName.toLowerCase(), href: e.getAttribute('href') || '',
       text: clean(e.innerText || e.value || e.getAttribute('aria-label') || e.title).slice(0, 400),
-      in_form: !!e.closest('form'), in_chrome: !!e.closest('header, footer, nav')
+      in_form: !!e.closest('form'), in_chrome: !!e.closest('header, footer, nav'),
+      // The clickable card around this element, for sites where only the card reacts to clicks.
+      card: (() => { for (let p = e.parentElement, n = 0; p && p !== document.body && n < 8; p = p.parentElement, n++)
+        if (p.matches('a, [role=link], [role=button], [onclick]') || (getComputedStyle(p).cursor === 'pointer' && getComputedStyle(p.parentElement || p).cursor !== 'pointer')) return tag(p);
+        return ''; })()
     })).filter(e => e.text);
 }"""
 
@@ -142,6 +146,19 @@ CAPTCHAS = "() => {" + _COMMON + r"""
   if (document.querySelector('#px-captcha')) out.push('PerimeterX challenge');
   const solved = [...document.querySelectorAll('[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]')].some(e => e.value);
   return { challenges: [...new Set(out)], solved };
+}"""
+
+# VINs shown inside something clickable (a card on a list), as opposed to the page's own VIN.
+CARD_VINS = "() => {" + _COMMON + r"""
+  const VIN = /\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-HJ-NPR-Z0-9]{12}\d{5}\b/gi, out = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const m = n.textContent.match(VIN); if (!m) continue;
+    for (let p = n.parentElement, k = 0; p && p !== document.body && k < 8; p = p.parentElement, k++)
+      if (p.matches('a[href], [role=link], [role=button], [onclick]') || (getComputedStyle(p).cursor === 'pointer' && !p.matches('button, label'))) {
+        m.forEach(v => out.add(v.toUpperCase())); break; }
+  }
+  return [...out];
 }"""
 
 STRUCTURED = r"""() => [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).join('\n').slice(0, 200000)"""

@@ -297,6 +297,21 @@ def find_confirmation(new_lines: list[str]) -> str:
     return ""
 
 
+_STRONG_RECEIPT = re.compile(
+    r"\b(received|submitted|been sent|was sent|message sent|request sent)\b|"
+    r"thank(s| you)\b.{0,30}\b(inquiry|enquiry|interest|request|submission|message|contacting|reaching out|entry|information)\b|"
+    r"\bwe('ll| will) (be in touch|contact you|get back|reach out|respond)", re.I)
+
+
+def strong_receipt(line: str) -> bool:
+    """A receipt clear enough to count even when the network request itself was not visible."""
+    return bool(_STRONG_RECEIPT.search(line))
+
+
+def is_captcha_error(text: str) -> bool:
+    return bool(re.search(r"re-?captcha|captcha|bot (check|detection)|verify you are human", text, re.I))
+
+
 def find_errors(new_lines: list[str]) -> list[str]:
     return [l for l in new_lines if len(l) <= 250 and _ERROR.search(l)][:6]
 

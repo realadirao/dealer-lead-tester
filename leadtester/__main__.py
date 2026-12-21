@@ -41,7 +41,7 @@ def write_summary(out: Path, results: list[Result]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="leadtester", description="Submit one test inquiry per dealership and report whether the site confirmed it.")
-    ap.add_argument("urls", nargs="*", help="dealership homepage URL(s)")
+    ap.add_argument("urls", nargs="*", help="dealership homepage URL(s); leave out to be asked for them")
     ap.add_argument("--file", type=Path, help="text file with one homepage per line")
     ap.add_argument("--headless", action="store_true", help="no browser window (more sites block this)")
     ap.add_argument("--dry-run", action="store_true", help="fill the form but do not submit")
@@ -55,6 +55,16 @@ def main(argv: list[str] | None = None) -> int:
     raw = list(a.urls)
     if a.file:
         raw += [l.strip() for l in a.file.read_text(encoding="utf-8-sig").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    if not raw and sys.stdin.isatty():
+        print("Paste a dealership homepage URL and press Enter. Add more on new lines, then press Enter on an empty line to start.")
+        while True:
+            try:
+                line = input("URL: ").strip()
+            except EOFError:
+                break
+            if not line:
+                break
+            raw += line.split()
     if not raw:
         ap.error("give at least one homepage URL or --file")
     try:

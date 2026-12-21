@@ -81,6 +81,21 @@ def pages(kind):
         out["/details"] = modal(NAMES, OK).replace(H1, "<h1>2027 Corolla Cross LE</h1><p>VIN 7MUCAABG6VV223602</p>")
     elif kind == "parked":
         out["/"] = "<script>if(location.hostname=='127.0.0.1')location.href=location.href.replace('127.0.0.1','localhost')</script>"
+    elif kind == "smartpath":  # models -> cars -> car; inner count link does nothing, only the card reacts; car cards are script-only
+        out["/new-vehicles/"] = """<h1>Available New Models</h1>
+<div class=model style='cursor:pointer' onclick="location='/search?series=corolla'"><h3>Corolla</h3>
+<a href='javascript:void(0)' onclick='event.stopPropagation()'>27 Vehicles available</a></div>"""
+        out["/search"] = """<h4>27 Vehicles at Example Toyota</h4><div id=cards></div><script>setTimeout(()=>{
+for (const v of ['JTDBCMFE1VJ000001','JTDBCMFE3VJ000002']) {const d=document.createElement('div');d.className='card';d.style.cursor='pointer';
+d.innerHTML='<p>2027 Corolla LE</p><p>VIN '+v+'</p><p>Details &amp; Payments</p>';d.addEventListener('click',()=>location='/details?vin='+v+'&type=new');cards.append(d)}},1500)</script>"""
+        out["/details"] = modal(NAMES, OK).replace(H1, "<h1>2027 Corolla LE</h1><p>VIN JTDBCMFE1VJ000001</p>")
+    elif kind == "hidden_post":  # sends the lead in a form the request log cannot read, then shows a receipt
+        out[vdp] = modal(NAMES, "await fetch('/lead-b64',{method:'POST',body:btoa(JSON.stringify(Object.fromEntries(new FormData(f))))});f.remove();msg.textContent='Thank you for your inquiry! We have received your request.'")
+    elif kind == "phone_pattern":  # phone box accepts digits only
+        out[vdp] = modal(NAMES.replace("<input name=input_4>", "<input name=input_4 pattern='[0-9]{10}' required>"),
+                         "if(!f.checkValidity()){msg.textContent='Please enter a valid phone';return}" + OK)
+    elif kind == "recaptcha_reject":
+        out[vdp] = modal(NAMES, "let r=await fetch('/captcha-fail',{method:'POST',body:new URLSearchParams(new FormData(f))});msg.textContent='There is an error with the reCAPTCHA. Please try again.'")
     elif kind == "silent":  # accepts the lead, says nothing, and a chat bubble says thanks
         out[vdp] = modal(NAMES, "await post(f);setTimeout(()=>{bubble.textContent='Thanks for visiting! How can we help?'},500)", "<div id=bubble></div>")
     elif kind == "chat_thanks":  # nothing is sent; unrelated 'thank you' appears while the form stays put
@@ -104,7 +119,7 @@ def dealer():
     servers = []
 
     def start(kind):
-        table, leads = pages(kind), []
+        table, leads, attempts = pages(kind), [], []
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): ...
@@ -125,9 +140,17 @@ def dealer():
                 self.send(200 if body else 404, "<!doctype html>" * (path != "/sitemap.xml") + (body or "Not found").replace("{base}", base))
 
             def do_POST(self):
-                d = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+                raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if self.path == "/lead-b64":
+                    import base64
+                    leads.append(json.loads(base64.b64decode(raw)))
+                    return self.send(200, "{}", "application/json")
+                d = {k: v[0] for k, v in parse_qs(raw).items()}
                 if self.path == "/fail":
                     return self.send(500, "{}")
+                if self.path == "/captcha-fail":
+                    attempts.append(1)
+                    return self.send(400, "{}")
                 if kind == "modal_consent" and not d.get("consent"):
                     return self.send(200, json.dumps({"ok": False, "error": "Consent: This field is required."}), "application/json")
                 leads.append(d)
@@ -139,6 +162,7 @@ def dealer():
         base = f"http://127.0.0.1:{srv.server_port}"
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
+        start.attempts = attempts
         return base + "/", leads
 
     yield start

@@ -14,6 +14,7 @@ source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 playwright install chromium          # used if Chrome is not installed
 
+python -m leadtester                                            # asks you to paste URLs
 python -m leadtester https://www.some-dealer.com                # one site
 python -m leadtester https://dealer-one.com https://dealer-two.com
 python -m leadtester --file sites.txt                           # one homepage per line
@@ -39,7 +40,9 @@ Screenshots, `results.json` and `summary.csv` are saved in `runs/<time>/`.
 A "thank you" somewhere on the page is not enough, because chat widgets say it too. `CONFIRMED` needs both:
 
 1. **New receipt text**: wording such as "we have received your request" that was not on the page before the click.
-2. **A link to this submission**: the server accepted a request containing the test lead, or the site moved to a thank-you page, or the lead was sent and the form went away.
+2. **A link to this submission**: the server accepted a request containing the test lead, or the site moved to a thank-you page, or the form went away after the lead was sent.
+
+Some platforms, Dealer.com among them, send the form in a way the request log cannot read. There, a clear receipt that replaces the form ("we have received your request", "thank you for your inquiry") still counts. The results then add a note saying the request itself was not seen.
 
 The exact wording, the request and its HTTP status, and before/after screenshots are saved for each run.
 
@@ -94,6 +97,23 @@ All runs were on a home connection with a visible Chrome window, using the test 
 
 On the seven dealer sites with correct addresses, 3 were confirmed. The fixes for blockers 2, 3 and 5 pass local tests that reproduce each failure, but have not been re-run live yet.
 
+**Run 3, 20 Dec 2026, 10 sites** (after the fixes for blockers 2, 3 and 5):
+
+| Dealership | Website builder | Status | What happened |
+|---|---|---|---|
+| schaumburghondaautos.com | DealerOn | `CONFIRMED` | "Thank you for your entry!" |
+| beachford.com | DealerOn | `CONFIRMED` | "Thank You!" |
+| futurefordofsacramento.com | Dealer eProcess | `CONFIRMED` | "Thank You for Contacting Us!" |
+| fairoaksford.com | Dealer Inspire | `REJECTED` | "There is an error with the reCAPTCHA. Please try again." It was confirmed in run 2. Blocker 8 |
+| fairwayfordplacentia.com | Dealer Inspire | `REJECTED` | Same reCAPTCHA message. Blocker 8 |
+| chicagotoyota.com | Dealer.com | `UNCONFIRMED` | "No SMS" box now ticked and the form submitted, but no request carrying the lead was recognised. Blocker 9 |
+| diepholzautocharleston.com | Dealer.com | `UNCONFIRMED` | Same as above. Blocker 9 |
+| mbofnaperville.com | Dealer.com (AutoNation) | `UNCONFIRMED` | Same as above. Blocker 9 |
+| diepholzauto.com | Dealer.com + Fullpath widget | `REJECTED` | The button was found this time, but the widget marked the phone number invalid. Blocker 10 |
+| toyotaofnaperville.com | Toyota SmartPath | `FAILED` | Still stuck on the model overview. Blocker 7 |
+
+The fixes for blockers 7 to 10 pass local tests that reproduce each failure, but have not been re-run live yet.
+
 ## Blockers and what I did about them
 
 **1. Filled forms with no submit button (Valley Honda, run 1).** The tool filled four forms but reported "no submit button found" for each.
@@ -118,6 +138,23 @@ On the seven dealer sites with correct addresses, 3 were confirmed. The fixes fo
 - *Check:* local copies of both cases pass.
 
 **6. Wrong addresses.** Four of the eleven addresses were guesses, and the tool reported them as failures. It now also says when a homepage redirects to another site, such as a parked domain.
+
+**7. Toyota SmartPath, second attempt (run 3).** The run 2 fix was not enough. The log showed the tool clicking "27 Vehicles available" without leaving the model overview. The page is models, then a list of cars, then the car. Only the card around "27 Vehicles available" reacts to clicks, and the car cards respond to script with no link.
+- *Next step:* if clicking the text does nothing, click its card instead. On a list, click the text of a VIN, because the click reaches the card whatever way the card is built. Up to three levels of this are allowed. VINs inside clickable cards are not read as the page's own VIN, so a list is no longer mistaken for a vehicle page.
+- *Check:* a local copy with all three behaviours now reaches the car's page and is confirmed. The earlier "models, list, View Details" test still passes.
+
+**8. reCAPTCHA score rejections (Dealer Inspire, run 3).** Fair Oaks Ford was confirmed in run 2 but rejected in run 3 with "There is an error with the reCAPTCHA". The invisible reCAPTCHA scores each visit, and this submission scored too low.
+- *Next step:* since the site says "please try again", the tool waits and tries once more. If the second attempt is also rejected, the result is `BLOCKED` with the site's message, not `REJECTED`, because a bot check stopped it. The tool does not try to raise its score by imitating a person.
+- *Check:* a local form that always gives this message gets exactly two attempts, stores no lead and ends `BLOCKED`.
+
+**9. Dealer.com submissions not recognised (run 3).** On three Dealer.com sites the form was submitted, but no request carrying the lead was recognised. The tool insisted on seeing that request before trusting a receipt. Its list of requests also stopped at eight hosts, so the dealer's own address may have been cut off.
+- *Next step:* a clear receipt that replaces the form now counts on its own, with a note in the results. The tool also reads requests to the dealer's own site that it used to skip, decodes escaped characters, and lists the dealer's own requests first.
+- *Check:* a local site that sends its form in a way the request log cannot read is now confirmed, with the note. The test where a chat window says "thank you" while the form stays in place still ends `UNCONFIRMED`.
+- *Not yet known:* whether these Dealer.com sites show a receipt at all. The next live run will show it.
+
+**10. Phone format (Diepholz, run 3).** The widget marked "847-654-3210" invalid, both times.
+- *Next step:* after typing, the tool checks whether the box accepts the number. If it doesn't, it tries 8476543210, (847) 654-3210 and 847.654.3210, keeps the first one the box accepts, and notes it.
+- *Check:* a local box that accepts digits only now gets 8476543210 and is confirmed. If the widget rejects every format, the run will still end `REJECTED`, with a note saying so.
 
 ## Problems found while building
 

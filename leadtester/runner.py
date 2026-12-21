@@ -228,42 +228,80 @@ class DealerRun:
         vins = {m.group(0).upper() for m in rules.VIN.finditer(body)}
         # A VIN that sits inside a clickable card belongs to a list, not to this page.
         in_cards = {m.group(0).upper() for c in self.ev(self.page, js.CLICKABLES, []) for m in rules.VIN.finditer(c["text"])}
+        in_cards |= set(self.ev(self.page, js.CARD_VINS, []))
         own = vins - in_cards
         return bool(1 <= len(vins) <= 6 and own and re.search(r"\bvin\b", body, re.I)
                     and rules.score_inventory_link(url, "", self.home) < 9)
 
+    def _progressed(self, before_url: str, before_vins: int) -> bool:
+        """Did the last click take us somewhere: a vehicle page, a list with vehicles, or new VINs?"""
+        if self.page.url != before_url and self.on_vehicle_page():
+            return True
+        if self.vehicles_here(wait=6):
+            return True
+        # A new page (say, one model's list) counts as progress even before any VIN shows.
+        return self.page.url.split("#")[0] != before_url.split("#")[0] or len(self._vins_on_page()) > before_vins
+
+    def _vins_on_page(self) -> list[str]:
+        return list(dict.fromkeys(m.group(0) for l in self.lines() for m in rules.VIN.finditer(l)))
+
+    def _after_click(self, before: str) -> bool:
+        self.settle(4000)
+        if not rules.same_site(self.page.url, self.home):
+            self.page.goto(before, wait_until="domcontentloaded")
+            self.settle()
+            return False
+        self.check_wall()
+        return True
+
     def drill_down(self) -> bool:
-        """Model overview pages and lists whose cards are not links: click through like a shopper."""
-        steps = [re.compile(r"\b\d+ (new )?(vehicles?|cars?)?\s*(available|in stock)\b|\b(view|shop|see) (all )?(\d+ )?(inventory|vehicles|in stock)\b|\bview (new )?inventory\b", re.I),
-                 re.compile(r"\b(view|see|vehicle|more|full) (vehicle )?details\b|^view vehicle$|^details$", re.I)]
-        # Last resort: a card that shows one VIN but is not a link (clicks handled by script).
-        steps.append("vin-card")
-        for rx in steps:
+        """Model overview pages and lists whose cards are not links: click through like a shopper.
+        SmartPath, for example: models, then a list of cars, then the car."""
+        model = re.compile(r"\b\d+ (new )?(vehicles?|cars?)?\s*(available|in stock)\b|\b(view|shop|see) (all )?(\d+ )?(inventory|vehicles|in stock)\b|\bview (new )?inventory\b", re.I)
+        details = re.compile(r"^(view|see|vehicle|more|full) (vehicle )?details$|^view vehicle$|^details$", re.I)
+        for depth in range(3):
+            if self.on_vehicle_page():
+                return True
+            if self.vehicles_here(wait=3):
+                return True
+            # 1. A car on this page: a card with one VIN, clicked by its text so script-only cards work too.
+            vins = self._vins_on_page()
+            if 1 <= len(vins) and not (len(vins) <= 2 and self.on_vehicle_page()):
+                for vin in vins[:3]:
+                    before = self.page.url
+                    try:
+                        self.page.get_by_text(vin, exact=False).first.click(timeout=5000)
+                    except PWError:
+                        continue
+                    if not self._after_click(before):
+                        continue
+                    if self.page.url != before and self.on_vehicle_page():
+                        self.note(f"clicked the card for VIN {vin} to open its details page")
+                        return True
+                    if self.page.url != before:
+                        self.page.goto(before, wait_until="domcontentloaded")
+                        self.settle()
+            # 2. A "N vehicles available" / "view details" control, then its surrounding card if that did nothing.
             found = self.ev(self.page, js.CLICKABLES, [])
-            if rx == "vin-card":
-                items = [c for c in found if len(rules.VIN.findall(c["text"])) == 1 and not rules.USED.search(c["text"][:60])
-                         and len(c["text"]) > 30 and not c["in_chrome"]]
-                items.sort(key=lambda c: bool(re.search(r"sale pending|sold", c["text"], re.I)))  # available cars first
-            else:
-                items = [c for c in found if rx.search(c["text"]) and not rules.USED.search(c["text"])
-                         and not re.match(r"(tel|sms|mailto):", c["href"])]
-            if not items:
-                continue
-            before = self.page.url
-            if not self.click(self.page.main_frame, items[0]["id"]):
-                continue
-            self.settle(4000)
-            if not rules.same_site(self.page.url, self.home):
-                self.page.goto(before, wait_until="domcontentloaded")
-                continue
-            self.check_wall()
-            label = "a vehicle card" if rx == "vin-card" else f'"{items[0]["text"][:50]}"'
-            self.note(f"clicked {label} to get from the overview to vehicles")
-            if self.page.url != before and self.on_vehicle_page():
-                return True
-            if self.vehicles_here(wait=8):
-                return True
-        return False
+            items = [c for c in found if (model.search(c["text"]) or details.search(c["text"])) and not rules.USED.search(c["text"])
+                     and not re.match(r"(tel|sms|mailto):", c["href"])]
+            moved = False
+            for c in items[:3]:
+                for target in (c["id"], c.get("card")):
+                    if not target:
+                        continue
+                    before, n_vins = self.page.url, len(self._vins_on_page())
+                    if not self.click(self.page.main_frame, target) or not self._after_click(before):
+                        continue
+                    if self._progressed(before, n_vins):
+                        self.note(f'clicked "{c["text"][:50]}"' + (" (its card)" if target != c["id"] else "") + " to get from the overview to vehicles")
+                        moved = True
+                        break
+                if moved:
+                    break
+            if not moved:
+                return False
+        return self.on_vehicle_page() or bool(self.vehicles_here(wait=3))
 
     def find_vehicles(self) -> list[str]:
         cands = self.inventory_candidates()
@@ -375,15 +413,31 @@ class DealerRun:
         """Masked phone boxes mangle pasted text, so check what stuck and retype if needed."""
         loc = frame.locator(f'[data-lt="{f["id"]}"]').first
         want = self.lead.phone_digits
-        for text in (self.lead.phone, want):
+        fallback = None
+        # Same number, different spellings: some boxes only accept one format.
+        for text in (self.lead.phone, want, f"({want[:3]}) {want[3:6]}-{want[6:]}", f"{want[:3]}.{want[3:6]}.{want[6:]}"):
             loc.click(timeout=3000, force=True)
             loc.fill("")
             loc.press_sequentially(text, delay=40)
             got = re.sub(r"\D", "", loc.input_value())
-            if got[-10:] == want:
-                loc.dispatch_event("change")
+            if got[-10:] != want:
+                continue
+            loc.dispatch_event("change")
+            loc.evaluate("e => e.blur()")
+            self.page.wait_for_timeout(400)
+            ok = loc.evaluate("e => !(e.willValidate && !e.checkValidity()) && e.getAttribute('aria-invalid') !== 'true'")
+            if ok:
+                if text != self.lead.phone:
+                    self.note(f"phone box accepted the number as {text!r}")
                 return
-        self.note(f"phone box kept {loc.input_value()!r}")
+            fallback = fallback or text
+        if fallback:
+            loc.fill("")
+            loc.press_sequentially(fallback, delay=40)
+            loc.dispatch_event("change")
+            self.note("phone box still reports the number as invalid in every format tried")
+        else:
+            self.note(f"phone box kept {loc.input_value()!r}")
 
     def choose(self, frame: Frame, f: dict, kind: str) -> None:
         opts = [o for o in f["options"] if o["value"] and not o["disabled"] and not re.match(r"^(-+|select|choose|please|any)\b", o["text"], re.I)]
@@ -463,13 +517,14 @@ class DealerRun:
         hit = ("", False)
         for req in self.requests[since:]:
             try:
-                body = unquote_plus(req.post_data or "")
+                body = unquote_plus(req.post_data or "").replace("\\u0040", "@").replace("\\u002d", "-")
             except (PWError, UnicodeDecodeError):
                 continue
             digits = re.sub(r"[^\d]", "", body)
             if self.lead.email not in body and self.lead.phone_digits not in digits:
                 continue
-            if _CHAT_FRAME.search(urlparse(req.url).netloc) or re.search(r"analytics|collect|pixel|events?\b|track", req.url, re.I):
+            if not rules.same_site(req.url, self.home) and (
+                    _CHAT_FRAME.search(urlparse(req.url).netloc) or re.search(r"analytics|collect|pixel|events?\b|track", req.url, re.I)):
                 continue
             try:
                 resp = req.response() if req.failure is None else None
@@ -497,6 +552,11 @@ class DealerRun:
             # the form having gone away, or the lead visibly accepted by the server.
             if receipt and (moved or ok or (live is None and sent)):
                 return {"kind": "receipt", "text": receipt}
+            # Some platforms send the form in a way the request log cannot read. Then a clear receipt
+            # that replaced the form still counts, and the result says the request was not seen.
+            if receipt and live is None and not sent and rules.strong_receipt(receipt):
+                self.note("receipt shown and the form went away, but the request carrying the lead was not visible in the network log")
+                return {"kind": "receipt", "text": receipt}
             names = [c for f in self.frames() for c in self.ev(f, js.CAPTCHAS, {"challenges": []})["challenges"]]
             if "reCAPTCHA image challenge" in names or ("hCaptcha" in names and not sent):
                 return {"kind": "captcha", "text": ", ".join(dict.fromkeys(names))}
@@ -516,7 +576,7 @@ class DealerRun:
 
     def submit(self, how: str, frame: Frame, form: dict) -> None:
         self.r.form = how
-        retried = False
+        retried = captcha_retry = False
         for step in range(5):
             self.stage("filling form" if not step else f"filling form again (round {step + 1})")
             filled = self.fill(frame, form, errors=retried)
@@ -546,11 +606,21 @@ class DealerRun:
             sent, ok = self.lead_request(since)
             self.submitted |= bool(sent)
             self.r.lead_request = sent or self.r.lead_request
+            if captcha_retry and got["kind"] != "receipt":
+                raise Stop(BLOCKED, "the site's reCAPTCHA rejected the submission, and the retry did not get through either")
             if got["kind"] == "receipt":
                 self.r.confirmation_text = got["text"][:300]
                 raise Stop(CONFIRMED, "the site displayed a receipt after the inquiry was sent")
             if got["kind"] == "captcha":
                 raise Stop(BLOCKED, f"challenge appeared on submit: {got['text']}")
+            if got["kind"] == "errors" and rules.is_captcha_error(got["text"]):
+                if captcha_retry:
+                    raise Stop(BLOCKED, f"the site's reCAPTCHA rejected the submission twice (site said: {got['text'][:160]})")
+                self.note(f"site rejected the submission over reCAPTCHA ({got['text'][:120]}); waiting and trying once more")
+                captcha_retry = True
+                self.page.wait_for_timeout(6000)
+                form = got.get("form") or form
+                continue
             if got["kind"] == "errors":
                 if retried or not got.get("form"):
                     raise Stop(REJECTED, f"site did not accept the inquiry: {got['text'][:300]}")
@@ -571,8 +641,10 @@ class DealerRun:
             # Whether or not we saw the request, do not risk a second copy of the lead.
             self.submitted = True
             if not sent:
-                hosts = sorted({urlparse(r.url).hostname or "" for r in self.requests[since:]})
-                self.note("requests sent after the click: " + (", ".join(hosts[:8]) or "none"))
+                own = [f"{r.method} {urlparse(r.url).path[:60]}" for r in self.requests[since:] if rules.same_site(r.url, self.home)]
+                other = sorted({urlparse(r.url).hostname or "" for r in self.requests[since:] if not rules.same_site(r.url, self.home)})
+                self.note("requests to the dealer's site after the click: " + (", ".join(dict.fromkeys(own[:8])) or "none"))
+                self.note(f"requests to {len(other)} other hosts after the click: " + ", ".join(other[:12]))
             raise Stop(UNCONFIRMED, "submitted, but the site showed no receipt" + ("" if sent else " and no request carrying the lead was seen"))
         raise Stop(FAILED, "form had more steps than expected")
 

@@ -126,3 +126,27 @@ def test_vehicle_cards_without_links(go):
 def test_parked_domain(go):
     r, leads = go("parked")
     assert r.status == "FAILED" and "redirected to another site" in r.reason, r
+
+
+def test_smartpath_models_then_cards(go):
+    r, leads = go("smartpath")
+    assert r.status == "CONFIRMED" and "vin=" in r.vehicle_url, r
+    assert len(leads) == 1
+
+
+def test_receipt_when_request_is_unreadable(go):
+    r, leads = go("hidden_post")
+    assert r.status == "CONFIRMED", r
+    assert len(leads) == 1 and any("not visible in the network log" in n for n in r.notes)
+
+
+def test_phone_box_that_wants_digits(go):
+    r, leads = go("phone_pattern")
+    assert r.status == "CONFIRMED", r
+    assert leads[0]["input_4"] == "8476543210"
+
+
+def test_recaptcha_rejection_is_blocked_after_one_retry(go, dealer):
+    r, leads = go("recaptcha_reject")
+    assert r.status == "BLOCKED" and "reCAPTCHA" in r.reason, r
+    assert len(dealer.attempts) == 2 and leads == []
